@@ -1,7 +1,6 @@
 from database import engine, SessionLocal
 from models import Base, Users, LocalProvider, Service
 from passlib.context import CryptContext
-import uuid
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 

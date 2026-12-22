@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from models import Users
 from database import SessionLocal
 from sqlalchemy.orm import Session
-from typing import Annotated, Optional
+from typing import Annotated
 from starlette import status
 from pydantic import BaseModel, Field
 from .auth import get_current_user
