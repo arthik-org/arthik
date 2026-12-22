@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from models import Users
@@ -11,6 +11,7 @@ from jose import jwt, JWTError
 from datetime import timedelta, datetime, timezone
 import os
 import requests
+from uuid import uuid4
 
 router = APIRouter(
     prefix="/auth",
@@ -20,8 +21,11 @@ router = APIRouter(
 bcrypt_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_bearer = OAuth2PasswordBearer(tokenUrl="auth/token")
 
-SECRET_KEY = os.getenv("SECRET_KEY", "c626778ab8558c653679edcb6f47e25a7c726b53bb8712dd7a255fbbd937d6db")
+SECRET_KEY = os.getenv("SECRET_KEY")
+if not SECRET_KEY:
+    raise RuntimeError("SECRET_KEY environment variable is required")
 ALGORITHM = "HS256"
+ALLOWED_SIGNUP_ROLES = {"guest", "vendor"}
 
 class CreateUserRequest(BaseModel):
     username: str
@@ -40,7 +44,7 @@ class GoogleAuthCode(BaseModel):
 
 def authenticate_user(username: str, password: str, db: Session):
     user = db.query(Users).filter(Users.username == username).first()
-    if not user:
+    if not user or not user.hashed_password:
         return False
     if not bcrypt_context.verify(password, user.hashed_password):
         return False
@@ -86,6 +90,12 @@ async def create_user(create_user_request: CreateUserRequest, db: Session = Depe
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="User with this username or email already exists."
+        )
+
+    if create_user_request.role not in ALLOWED_SIGNUP_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid role."
         )
 
     create_user_model = Users(
@@ -139,7 +149,7 @@ async def google_callback(code: str = None, payload: GoogleAuthCode = None, db: 
         "code": auth_code,
         "grant_type": "authorization_code",
         "redirect_uri": redirect_uri
-    })
+    }, timeout=10)
     
     if not token_resp.ok:
         raise HTTPException(status_code=400, detail=f"Google Token Exchange Failed: {token_resp.text}")
@@ -149,7 +159,7 @@ async def google_callback(code: str = None, payload: GoogleAuthCode = None, db: 
     
     user_info_resp = requests.get("https://www.googleapis.com/oauth2/v2/userinfo", headers={
         "Authorization": f"Bearer {access_token}"
-    })
+    }, timeout=10)
     
     if not user_info_resp.ok:
         raise HTTPException(status_code=400, detail="Failed to fetch user info from Google")
@@ -159,13 +169,19 @@ async def google_callback(code: str = None, payload: GoogleAuthCode = None, db: 
     if not email:
         raise HTTPException(status_code=400, detail="Google account has no email")
 
+    if not user_info.get("verified_email", False):
+        raise HTTPException(status_code=400, detail="Google email is not verified")
+
     user = db.query(Users).filter(Users.email == email).first()
     
     if not user:
         # Create new user
+        username = email.split("@")[0]
+        if db.query(Users).filter(Users.username == username).first():
+            username = f"{username}-{uuid4().hex[:8]}"
         user = Users(
             email=email,
-            username=email.split("@")[0],
+            username=username,
             first_name=user_info.get("given_name"),
             last_name=user_info.get("family_name"),
             hashed_password=None, # Google users don't have a local password by default

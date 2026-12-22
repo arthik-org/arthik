@@ -1,5 +1,4 @@
 import requests
-import json
 import sys
 from dotenv import dotenv_values
 

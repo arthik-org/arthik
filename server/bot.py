@@ -1,14 +1,11 @@
 import os
 import json
-from uuid import uuid4
-from typing import List, Annotated, TypedDict, Optional
+from typing import List, Annotated, TypedDict
 
 from dotenv import load_dotenv
-from pydantic import BaseModel
 
-from langgraph.graph import StateGraph, START, END
+from langgraph.graph import StateGraph, END
 from langgraph.graph.message import add_messages
-from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from langchain_openai import ChatOpenAI
@@ -58,13 +55,15 @@ async def book_best_hotel(location: str, config: RunnableConfig) -> str:
         location: The city or area the user wants to stay in (e.g., "Delhi", "Mumbai").
     """
     user_id = config.get("configurable", {}).get("user_id")
-    internal_api_key = os.getenv("INTERNAL_API_KEY", "arthik-internal-agent-secret-key")
+    internal_api_key = os.getenv("INTERNAL_API_KEY")
+    if not internal_api_key:
+        return json.dumps({"status": "error", "message": "INTERNAL_API_KEY is not configured."})
     base_url = os.getenv("BACKEND_URL", "https://arthik-omega.vercel.app")
     
     async with httpx.AsyncClient() as client:
         try:
             # 1. Search for hotels in the requested location
-            search_res = await client.get(f"{base_url}/hotels/search?location={location}&lang=en")
+            search_res = await client.get(f"{base_url}/hotels/search", params={"location": location, "lang": "en"})
             hotels = search_res.json()
             
             if not hotels:
@@ -118,7 +117,6 @@ async def tools_router(state: State):
     return END
 
 from langchain_core.runnables import RunnableConfig
-from langchain_core.messages import ToolMessage
 
 async def tool_node(state: State, config: RunnableConfig):
     """Custom tool node that handles tool calls from the LLM"""
@@ -335,7 +333,7 @@ async def generate_chat_responses(message: str, user_data: dict, checkpoint_id: 
                 #     urls_json = json.dumps(urls)
                 #     yield f"data: {{\"type\": \"search_results\", \"urls\": {urls_json}}}\n\n"
                 urls_json = json.dumps(urls)
-                yield f"data: {{\"type\": \"search_results\", \"task\": \"completed\"}}\n\n"
+                yield "data: {\"type\": \"search_results\", \"task\": \"completed\"}\n\n"
             # Catch Custom Tool Execution
             elif event_type == "on_tool_end" and event["name"] == "book_best_hotel":
                 output_str = event["data"].get("output", "{}")
@@ -351,4 +349,4 @@ async def generate_chat_responses(message: str, user_data: dict, checkpoint_id: 
                     pass
         
         # Send an event
-        yield f"data: {{\"type\": \"end\"}}\n\n"
+        yield "data: {\"type\": \"end\"}\n\n"

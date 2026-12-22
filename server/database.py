@@ -1,6 +1,7 @@
 import os
 import ssl
 from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.ext.declarative import declarative_base
 
@@ -15,9 +16,13 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 # SQLite fix for multi-threading
 connect_args = {}
 
-if not DATABASE_URL:
+engine_kwargs = {}
+
+if not DATABASE_URL or DATABASE_URL in ("sqlite://", "sqlite:///:memory:"):
     DATABASE_URL = "sqlite:///:memory:"
     connect_args = {"check_same_thread": False}
+    # Share one connection so the in-memory DB is not lost per connection/thread
+    engine_kwargs["poolclass"] = StaticPool
 
 # Vercel/Serverless Fix: Use pg8000 (pure python) for stability
 if DATABASE_URL.startswith("postgres://") or DATABASE_URL.startswith("postgresql://"):
@@ -39,10 +44,10 @@ if DATABASE_URL.startswith("postgres://") or DATABASE_URL.startswith("postgresql
     connect_args["ssl_context"] = ssl_context
 
 try:
-    engine = create_engine(DATABASE_URL, connect_args=connect_args)
+    engine = create_engine(DATABASE_URL, connect_args=connect_args, **engine_kwargs)
 except Exception as e:
     print(f"Warning: Failed to create engine for {DATABASE_URL}: {e}")
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

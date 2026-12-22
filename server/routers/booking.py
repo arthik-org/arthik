@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Response
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from database import get_db
@@ -29,7 +29,7 @@ def create_booking(
     existing = db.query(Booking).filter(
         Booking.service_id == booking_in.service_id,
         Booking.booking_datetime == booking_in.booking_datetime,
-        Booking.status != 'CANCELLED'
+        Booking.status.notin_(['CANCELLED', 'FAILED'])
     ).with_for_update().first()
     
     if existing:
