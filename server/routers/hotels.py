@@ -1,11 +1,13 @@
+import hashlib
+from typing import Optional
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
+
 from database import get_db
-from models import Service, LocalProvider
-from utils.ranking import calculate_ranking_score
-from typing import Optional
-import hashlib
+from models import LocalProvider, Service
 from utils.cache import get_cache, set_cache
+from utils.ranking import calculate_ranking_score
 
 router = APIRouter(prefix="/hotels", tags=["hotels"])
 

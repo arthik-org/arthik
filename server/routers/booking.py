@@ -1,13 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
-from sqlalchemy.orm import Session
-from database import get_db
-from models import Booking, Service, Users
-from pydantic import BaseModel
-from datetime import datetime
-from internal_auth import verify_internal_key
 import hashlib
 import os
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from database import get_db
+from internal_auth import verify_internal_key
+from models import Booking, Service, Users
 
 router = APIRouter(prefix="/booking", tags=["booking"])
 
@@ -49,6 +51,8 @@ def create_booking(
         mock_name = names[booking_in.service_id]
     elif not service:
         raise HTTPException(status_code=404, detail="Service not found")
+    elif not service.is_available:
+        raise HTTPException(status_code=400, detail="Service is not available")
     
     user = db.query(Users).filter(Users.id == user_id).first()
     if not user:

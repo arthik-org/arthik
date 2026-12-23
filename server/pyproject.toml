@@ -1,7 +1,7 @@
 [project]
-name = "backendproject"
+name = "arthik"
 version = "0.1.0"
-description = "Add your description here"
+description = "FastAPI + LangGraph concierge backend: hotel search, bookings and PayU payments"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -20,7 +20,7 @@ dependencies = [
     "pydantic-settings>=2.1.0",
     "pydantic>=2.6.1",
     "python-dotenv>=1.0.1",
-    "python-jose[cryptography]>=3.3.0",
+    "pyjwt>=2.10.1",
     "python-multipart>=0.0.9",
     "redis>=7.2.1",
     "reportlab>=4.0.9",
@@ -30,3 +30,16 @@ dependencies = [
     "websockets>=12.0",
     "psycopg-binary>=3.3.3",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+ignore = ["B008", "E501"]  # B008: FastAPI uses Depends(...) in argument defaults

@@ -1,6 +1,8 @@
 import os
-from huggingface_hub import HfApi
+
 from dotenv import dotenv_values
+from huggingface_hub import HfApi
+
 
 def setup_space():
     token = os.getenv("HUG")

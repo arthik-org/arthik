@@ -1,10 +1,7 @@
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-import models
-from database import engine
-from routers import auth, hotels, booking, payment, users, agent
-import os
-import uvicorn
+
+from routers import agent, auth, booking, hotels, payment, users
 
 app = FastAPI(title="Concierge Backend")
 
@@ -15,9 +12,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Models creation (fallback if not using migrations)
-# models.Base.metadata.create_all(bind=engine)
 
 app.include_router(auth.router)
 app.include_router(hotels.router)
@@ -34,4 +28,5 @@ def health_check():
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(app, host="0.0.0.0", port=7860)

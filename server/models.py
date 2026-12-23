@@ -1,8 +1,11 @@
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Float, DateTime, JSON, Text, Index
-from sqlalchemy.orm import relationship
-from database import Base
 import datetime
 import uuid
+
+from sqlalchemy import JSON, Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy.orm import relationship
+
+from database import Base
+
 
 class Users(Base):
     __tablename__ = 'users'

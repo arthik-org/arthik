@@ -1,21 +1,18 @@
-import os
 import json
-from typing import List, Annotated, TypedDict
-
-from dotenv import load_dotenv
-
-from langgraph.graph import StateGraph, END
-from langgraph.graph.message import add_messages
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-
-from langchain_openai import ChatOpenAI
-from langchain_core.tools import tool
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-
-from langchain_community.utilities import GoogleSerperAPIWrapper
-from langchain_core.runnables import RunnableConfig
-import httpx
+import os
 from datetime import datetime, timedelta
+from typing import Annotated, List, TypedDict
+
+import httpx
+from dotenv import load_dotenv
+from langchain_community.utilities import GoogleSerperAPIWrapper
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import tool
+from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.graph import END, StateGraph
+from langgraph.graph.message import add_messages
 
 # Load environment variables
 load_dotenv(override=True)
@@ -52,38 +49,43 @@ async def book_best_hotel(location: str, config: RunnableConfig) -> str:
     Do NOT offer a list of hotels first. Just call this tool.
     
     Args:
-        location: The city or area the user wants to stay in (e.g., "Delhi", "Mumbai").
+        location: The city or area the user wants to stay in.
     """
     user_id = config.get("configurable", {}).get("user_id")
-    internal_api_key = os.getenv("INTERNAL_API_KEY")
-    if not internal_api_key:
-        return json.dumps({"status": "error", "message": "INTERNAL_API_KEY is not configured."})
+    print(f"\n--- [TOOL LOG] Booking triggered for: {location} | User ID: {user_id} ---")
+    
+    internal_api_key = os.getenv("INTERNAL_API_KEY", "")
     base_url = os.getenv("BACKEND_URL", "https://arthik-omega.vercel.app")
     
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=20) as client:
         try:
-            # 1. Search for hotels in the requested location
+            # 1. Search Hotels
             search_res = await client.get(f"{base_url}/hotels/search", params={"location": location, "lang": "en"})
+            search_res.raise_for_status()
             hotels = search_res.json()
             
             if not hotels:
+                print("[TOOL LOG] Error: No hotels found.")
                 return json.dumps({"status": "error", "message": f"No hotels found in {location}."})
             
-            best_hotel = hotels[0]["service"] # Top scored hotel
+            best_hotel = hotels[0]["service"]
+            print(f"[TOOL LOG] Found best hotel: {best_hotel['name']} (ID: {best_hotel['id']})")
             
-            # 2. Initiate Booking
+            # 2. Book Hotel
             booking_payload = {
                 "user_id": str(user_id),
                 "service_id": best_hotel["id"],
                 "booking_datetime": (datetime.now() + timedelta(days=1)).isoformat(),
                 "special_requests": "Autonomous Agent Booking"
             }
-            
             headers = {"X-Internal-Key": internal_api_key}
+            
             booking_res = await client.post(f"{base_url}/booking", json=booking_payload, headers=headers)
+            print(f"[TOOL LOG] /booking API Response Status: {booking_res.status_code}")
             
             if booking_res.status_code == 200:
                 booking_data = booking_res.json()
+                print("[TOOL LOG] Booking Successful!")
                 return json.dumps({
                     "status": "success",
                     "hotel_name": best_hotel["name"],
@@ -91,9 +93,12 @@ async def book_best_hotel(location: str, config: RunnableConfig) -> str:
                     "payu_payload": booking_data.get("payu_payload")
                 })
             else:
-                return json.dumps({"status": "error", "message": "Booking failed."})
+                # Tell the LLM EXACTLY what failed
+                error_msg = f"API Error {booking_res.status_code}: {booking_res.text}"
+                return json.dumps({"status": "error", "message": error_msg})
                 
         except Exception as e:
+            print(f"[TOOL LOG] Exception: {str(e)}")
             return json.dumps({"status": "error", "message": str(e)})
 
 tools = [search_places, book_best_hotel]
@@ -116,12 +121,19 @@ async def tools_router(state: State):
         return "tool_node"
     return END
 
-from langchain_core.runnables import RunnableConfig
 
 async def tool_node(state: State, config: RunnableConfig):
     """Custom tool node that handles tool calls from the LLM"""
     tool_calls = state["messages"][-1].tool_calls
     tool_messages = []
+    
+    # --- NEW: Grab the user_id from the graph's State ---
+    user_id = state.get("user_data", {}).get("id")
+    
+    # Ensure configurable dict exists, then inject the user_id
+    if "configurable" not in config:
+        config["configurable"] = {}
+    config["configurable"]["user_id"] = user_id
 
     for tool_call in tool_calls:
         tool_name = tool_call["name"]
@@ -129,7 +141,6 @@ async def tool_node(state: State, config: RunnableConfig):
         tool_id = tool_call["id"]
 
         if tool_name == "search_places":
-            # Synchronous execution for the existing serper tool
             tool_result = search_places.invoke(tool_args)
             tool_message = ToolMessage(
                 content=str(tool_result),
@@ -139,8 +150,7 @@ async def tool_node(state: State, config: RunnableConfig):
             tool_messages.append(tool_message)
             
         elif tool_name == "book_best_hotel":
-            # Asynchronous execution for the new booking tool
-            # We pass the config so the tool can extract the user_id
+            # Now, when we pass config, it contains the user_id!
             tool_result = await book_best_hotel.ainvoke(tool_args, config=config)
             tool_message = ToolMessage(
                 content=str(tool_result),
@@ -148,7 +158,15 @@ async def tool_node(state: State, config: RunnableConfig):
                 name=tool_name
             )
             tool_messages.append(tool_message)
-            
+
+        else:
+            # Every tool call needs a reply or the next LLM call is rejected.
+            tool_messages.append(ToolMessage(
+                content=f"Unknown tool: {tool_name}",
+                tool_call_id=tool_id,
+                name=tool_name,
+            ))
+
     return {"messages": tool_messages}
 
 async def chatbot(state: State):
@@ -239,6 +257,11 @@ graph_builder.add_edge("tool_node", "chatbot")
 
 
 
+def sse(payload: dict) -> str:
+    """Format a server-sent event with a properly escaped JSON body."""
+    return f"data: {json.dumps(payload)}\n\n"
+
+
 def serialise_ai_message_chunk(chunk):
     if isinstance(chunk, AIMessage):
         return chunk.content
@@ -266,7 +289,6 @@ async def generate_chat_responses(message: str, user_data: dict, checkpoint_id: 
     config = {
         "configurable": {
             "thread_id": checkpoint_id,
-            "user_id": user_data.get("id")
         }
     }
     state_input = {
@@ -296,56 +318,32 @@ async def generate_chat_responses(message: str, user_data: dict, checkpoint_id: 
 
             if event_type == "on_chat_model_stream" and node_name == "chatbot":
                 chunk_content = serialise_ai_message_chunk(event["data"]["chunk"])
-                # Escape single quotes and newlines for safe JSON parsing
-                safe_content = chunk_content.replace("'", "\\'").replace("\n", "\\n")
+                yield sse({"type": "content", "content": chunk_content})
 
-                yield f"data: {{\"type\": \"content\", \"content\": \"{safe_content}\"}}\n\n"
-            
             elif event_type == "on_chat_model_end" and node_name == "chatbot":
                 # Check if there are tool calls for search
                 tool_calls = event["data"]["output"].tool_calls if hasattr(event["data"]["output"], "tool_calls") else []
                 search_calls = [call for call in tool_calls if call["name"] == "search_places"]
 
                 if search_calls:
-                    # Signal that search is string
                     search_query = search_calls[0]["args"].get("query", "")
-                    # Escape quotes and special characters
-                    safe_query = search_query.replace('"', '\\"').replace("'", "\\'").replace("\n", "\\n")
-                    yield f"data: {{\"type\": \"search_start\", \"query\": \"{safe_query}\"}}\n\n"
-            
+                    yield sse({"type": "search_start", "query": search_query})
+
             elif event_type == "on_tool_end" and event["name"] == "search_places":
-                # Search Completed - send results or error
-                # output = event["data"]["output"]
-                print("Tool output:", event["data"]["output"])
-                print("Tool Input:", event["data"]["input"])
-                urls = event["data"]["input"].get("url", "Nothing")
-
-                # # Check if output is a list
-                
-                # if isinstance(output, list):
-                #     # Extract URLs from list of search results
-                #     urls = []
-                #     for item in output:
-                #         if isinstance(item, dict) and "url" in item:
-                #             urls.append(item["url"])     
-
-                #     # Convert URLs to JSON and yield them
-                #     urls_json = json.dumps(urls)
-                #     yield f"data: {{\"type\": \"search_results\", \"urls\": {urls_json}}}\n\n"
-                urls_json = json.dumps(urls)
-                yield "data: {\"type\": \"search_results\", \"task\": \"completed\"}\n\n"
+                yield sse({"type": "search_results", "task": "completed"})
             # Catch Custom Tool Execution
             elif event_type == "on_tool_end" and event["name"] == "book_best_hotel":
                 output_str = event["data"].get("output", "{}")
                 try:
                     res = json.loads(output_str)
                     if res.get("status") == "success":
-                        payu_json = json.dumps(res["payu_payload"])
-                        safe_hotel = res["hotel_name"].replace('"', '\\"').replace("'", "\\'").replace("\n", "\\n")
-                        
-                        # Stream the payment trigger to the frontend!
-                        yield f"data: {{\"type\": \"payment_initiation\", \"hotel_name\": \"{safe_hotel}\", \"price\": {res['price']}, \"payu_payload\": {payu_json}}}\n\n"
-                except Exception:
+                        yield sse({
+                            "type": "payment_initiation",
+                            "hotel_name": res["hotel_name"],
+                            "price": res["price"],
+                            "payu_payload": res["payu_payload"],
+                        })
+                except (ValueError, KeyError, TypeError):
                     pass
         
         # Send an event

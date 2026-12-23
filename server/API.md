@@ -1,101 +1,51 @@
-# Concierge Backend API Documentation
+# API reference
 
-## Auth Endpoints
+Interactive docs are served by FastAPI at `/docs` (Swagger) and `/openapi.json`.
 
-### Login (Standard)
+Auth model:
 
-```bash
-curl -X POST "http://localhost:8000/auth/token" \
-     -H "Content-Type: application/x-www-form-urlencoded" \
-     -d "username=admin&password=admin-password"
-```
+- **User JWT**: `Authorization: Bearer <token>` from `POST /auth/token`. Used by `/user/*` and `/agent/chat`.
+- **Internal key**: `X-Internal-Key: <INTERNAL_API_KEY>`. Used by `/booking/*` (service-to-service, e.g. the agent's booking tool). If `INTERNAL_API_KEY` is unset these endpoints reject every request.
+- **PayU callbacks** are authenticated by PayU's SHA-512 response hash, not by a token.
 
-### Google OAuth Login
+## Health
 
-`GET /auth/google/login` -> Returns redirect URL.
+`GET /` and `GET /health` return `{"status": "healthy", ...}`.
 
----
+## Auth
 
-## Chat Orchestrator
-
-### POST /chat
-
-Input: `{ "user_id": 1, "message": "I need a cheap pool hotel in Hyderabad", "language": "en" }`
-
-```bash
-curl -X POST "http://localhost:8000/chat" \
-     -H "Content-Type: application/json" \
-     -d '{"user_id":1, "message":"I need a cheap pool hotel in Hyderabad", "language":"en"}'
-```
-
-Response:
-
-```json
-{
-  "intent": "search",
-  "slot_data": { "location": "Hyderabad", "budget_max": 5000 },
-  "candidates": [
-    {
-      "service": {
-        "id": 12,
-        "name": "Luxury Safari",
-        "price": 2500,
-        "rating": 4.5,
-        "location": "Hyderabad"
-      },
-      "score": 0.85
-    }
-  ]
-}
-```
-
----
-
-## Hotels Search
-
-### GET /hotels/search
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/auth/` | Register. JSON: `username, email, first_name, last_name, password (min 6), role` (`guest` default, or `vendor`; `admin` is rejected). 201 on success. |
+| POST | `/auth/token` | OAuth2 password form (`username`, `password`) -> `{access_token, token_type}`. JWT lasts 60 minutes. |
+| GET/POST | `/auth/google/login` | Returns `{url}` for the Google consent screen. |
+| GET/POST | `/auth/google/callback` | Exchanges the Google `code` (query, or JSON `{"code": ...}`), creates a `guest` user on first login, returns a token. A GET redirects to `FRONTEND_URL/auth/callback?token=...` when `FRONTEND_URL` is set. |
 
 ```bash
-curl -X GET "http://localhost:8000/hotels/search?location=Hyderabad&budget_max=5000&facilities=pool,wifi"
+curl -X POST localhost:8000/auth/token -d "username=ada&password=s3cret-pass"
 ```
 
----
+## User (JWT)
 
-## Bookings
+- `GET /user/` current profile (no password hash).
+- `GET /user/bookings` the caller's bookings, newest first.
+- `PUT /user/password` JSON `{password, new_password (min 6)}` -> 204.
 
-### POST /booking
+## Hotels
 
-```bash
-curl -X POST "http://localhost:8000/booking" \
-     -H "Content-Type: application/json" \
-     -d '{"user_id": 1, "service_id": 5, "booking_datetime": "2026-04-12T10:00:00", "special_requests": "Late arrival"}'
-```
+`GET /hotels/search` query params: `location`, `budget_min`, `budget_max`, `rating_min`, `facilities` (comma separated tags). Returns up to 20 `{service, score}` items ranked by price, rating, facility match and location. If the database has no matching hotels, a small built-in set of demo hotels (ids `999901`-`999905`) is returned. Results are cached in Redis when `REDIS_URL` is set.
 
-Response: Contains PayU payload (hash, keys).
+## Bookings (internal key)
 
----
+- `POST /booking` JSON `{user_id, service_id, booking_datetime, special_requests}`. Creates a `PENDING` booking and returns `{booking_id, payu_payload}`. 400 if the slot is taken or the service is unavailable, 404 for unknown user or service.
+- `GET /booking/{id}` status summary.
+- `GET /booking/{id}/download` invoice PDF once the booking is confirmed.
 
 ## Payments
 
-### POST /payment/webhook
+- `POST /payment/initiate` (internal key) JSON `{amount (>0), email, name, phone, orderId}` returns a signed PayU payload.
+- `POST /payment/callback/success` and `POST /payment/callback/failure`: PayU form posts. The response hash, merchant key, transaction id and amount are verified before a booking moves `PENDING -> CONFIRMED` (invoice PDF generated) or `PENDING -> FAILED`. Confirmed bookings are never downgraded and replays are ignored. The browser is redirected (303) to `FRONTEND_URL/payment/success|failure`.
 
-Simulate a successful payment:
+## Agent (JWT)
 
-```bash
-curl -X POST "http://localhost:8000/payment/webhook" \
-     -d "txnid=TXN_123&status=success&hash=VALID_HASH&key=MERCHANT_KEY&amount=1000.00&email=user@example.com"
-```
-
----
-
-## Vendor Portal
-
-### POST /vendor/update
-
-```bash
-curl -X POST "http://localhost:8000/vendor/update" \
-     -H "Content-Type: application/json" \
-     -d '{"service_id": 5, "price": 1200.0, "is_available": true}'
-```
-
-Triggers a WebSocket broadcast on `ws://localhost:8000/vendor/ws/updates`.
+`POST /agent/chat` JSON `{message}` streams `text/event-stream`. Each `data:` line is JSON with a `type` of `content`, `search_start`, `search_results` or `payment_initiation` (the last carries the PayU payload for the frontend to submit). Conversation memory is checkpointed in Postgres per user id.

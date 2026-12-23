@@ -1,13 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException
-from models import Users
-from database import SessionLocal
-from sqlalchemy.orm import Session
 from typing import Annotated
-from starlette import status
-from pydantic import BaseModel, Field
-from .auth import get_current_user
-from passlib.context import CryptContext
 
+from fastapi import APIRouter, Depends, HTTPException
+from passlib.context import CryptContext
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+from starlette import status
+
+from database import get_db
+from models import Users
+
+from .auth import get_current_user
 
 router = APIRouter(
     prefix="/user",
@@ -15,13 +17,6 @@ router = APIRouter(
 )
 
 
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 db_dependency = Annotated[Session, Depends(get_db)]
 user_dependency = Annotated[dict, Depends(get_current_user)]
@@ -39,19 +34,19 @@ class UserVerification(BaseModel):
 async def get_user(user: user_dependency, db: db_dependency):
     if user is None:
         raise HTTPException(status_code=401, detail='Authentication Failed')
-    user_model = db.query(Users).filter(Users.id == user.get('id')).first()
-    if not user_model:
+    record = db.query(Users).filter(Users.id == user.get('id')).first()
+    if record is None:
         raise HTTPException(status_code=404, detail='User not found')
     return {
-        "id": user_model.id,
-        "email": user_model.email,
-        "username": user_model.username,
-        "first_name": user_model.first_name,
-        "last_name": user_model.last_name,
-        "is_active": user_model.is_active,
-        "role": user_model.role,
-        "preferred_language": user_model.preferred_language,
-        "room_number": user_model.room_number,
+        "id": record.id,
+        "email": record.email,
+        "username": record.username,
+        "first_name": record.first_name,
+        "last_name": record.last_name,
+        "role": record.role,
+        "is_active": record.is_active,
+        "preferred_language": record.preferred_language,
+        "room_number": record.room_number,
     }
 
 
@@ -71,7 +66,11 @@ async def change_password(user: user_dependency, db: db_dependency, user_verific
     
     user_model = db.query(Users).filter(Users.id == user.get('id')).first()
 
-    if not user_model or not user_model.hashed_password or not bcrypt_context.verify(user_verification.password, user_model.hashed_password):
+    if (
+        user_model is None
+        or not user_model.hashed_password
+        or not bcrypt_context.verify(user_verification.password, user_model.hashed_password)
+    ):
         raise HTTPException(status_code=401, detail='Error on password change')
     user_model.hashed_password = bcrypt_context.hash(user_verification.new_password)
     db.add(user_model)

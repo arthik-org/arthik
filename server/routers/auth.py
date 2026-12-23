@@ -1,17 +1,21 @@
+import os
+from datetime import datetime, timedelta, timezone
+from typing import Annotated
+from urllib.parse import quote, urlencode
+from uuid import uuid4
+
+import jwt
+import requests
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
-from models import Users
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from jwt import PyJWTError as JWTError
 from passlib.context import CryptContext
-from database import get_db
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from typing import Annotated
-from fastapi.security import OAuth2PasswordRequestForm, OAuth2PasswordBearer
-from jose import jwt, JWTError
-from datetime import timedelta, datetime, timezone
-import os
-import requests
-from uuid import uuid4
+
+from database import get_db
+from models import Users
 
 router = APIRouter(
     prefix="/auth",
@@ -25,15 +29,15 @@ SECRET_KEY = os.getenv("SECRET_KEY")
 if not SECRET_KEY:
     raise RuntimeError("SECRET_KEY environment variable is required")
 ALGORITHM = "HS256"
-ALLOWED_SIGNUP_ROLES = {"guest", "vendor"}
+SELF_SERVICE_ROLES = {"guest", "vendor"}  # admin accounts are never self-registered
 
 class CreateUserRequest(BaseModel):
-    username: str
-    email: str
+    username: str = Field(min_length=1)
+    email: str = Field(min_length=3)
     first_name: str
     last_name: str
-    password: str
-    role: str
+    password: str = Field(min_length=6)
+    role: str = "guest"
 
 class Token(BaseModel):
     access_token: str
@@ -44,7 +48,7 @@ class GoogleAuthCode(BaseModel):
 
 def authenticate_user(username: str, password: str, db: Session):
     user = db.query(Users).filter(Users.username == username).first()
-    if not user or not user.hashed_password:
+    if not user or not user.is_active or not user.hashed_password:
         return False
     if not bcrypt_context.verify(password, user.hashed_password):
         return False
@@ -65,8 +69,8 @@ async def get_current_user(token: Annotated[str, Depends(oauth2_bearer)], db: Se
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate user.")
         
         user = db.query(Users).filter(Users.id == user_id).first()
-        if not user:
-             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found.")
+        if not user or not user.is_active:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found.")
         
         # Compatibility with old code that expects a dict
         user_dict = {
@@ -76,11 +80,16 @@ async def get_current_user(token: Annotated[str, Depends(oauth2_bearer)], db: Se
             'email': user.email
         }
         return user_dict
-    except JWTError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate user.")
+    except JWTError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate user.") from exc
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
 async def create_user(create_user_request: CreateUserRequest, db: Session = Depends(get_db)):
+    if create_user_request.role not in SELF_SERVICE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Role must be one of: {', '.join(sorted(SELF_SERVICE_ROLES))}.",
+        )
     existing_user = db.query(Users).filter(
         (Users.username == create_user_request.username) | 
         (Users.email == create_user_request.email)
@@ -90,12 +99,6 @@ async def create_user(create_user_request: CreateUserRequest, db: Session = Depe
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="User with this username or email already exists."
-        )
-
-    if create_user_request.role not in ALLOWED_SIGNUP_ROLES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid role."
         )
 
     create_user_model = Users(
@@ -112,6 +115,8 @@ async def create_user(create_user_request: CreateUserRequest, db: Session = Depe
     db.refresh(create_user_model)
     
     return {"message": "Account created successfully"}
+
+
 @router.post("/token", response_model=Token)
 async def login_for_access_token(form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
                                  db: Session = Depends(get_db)):
@@ -126,13 +131,17 @@ async def login_for_access_token(form_data: Annotated[OAuth2PasswordRequestForm,
 def google_login():
     client_id = os.getenv("GOOGLE_CLIENT_ID")
     redirect_uri = f"{os.getenv('APP_URL')}/auth/google/callback"
-    return {
-        "url": f"https://accounts.google.com/o/oauth2/v2/auth?client_id={client_id}&redirect_uri={redirect_uri}&response_type=code&scope=email%20profile"
-    }
+    query = urlencode({
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": "email profile",
+    }, quote_via=quote)
+    return {"url": f"https://accounts.google.com/o/oauth2/v2/auth?{query}"}
 
 @router.get("/google/callback")
 @router.post("/google/callback")
-async def google_callback(code: str = None, payload: GoogleAuthCode = None, db: Session = Depends(get_db)):
+async def google_callback(code: str | None = None, payload: GoogleAuthCode | None = None, db: Session = Depends(get_db)):
     client_id = os.getenv("GOOGLE_CLIENT_ID")
     client_secret = os.getenv("GOOGLE_CLIENT_SECRET")
     redirect_uri = f"{os.getenv('APP_URL')}/auth/google/callback"
@@ -152,7 +161,7 @@ async def google_callback(code: str = None, payload: GoogleAuthCode = None, db: 
     }, timeout=10)
     
     if not token_resp.ok:
-        raise HTTPException(status_code=400, detail=f"Google Token Exchange Failed: {token_resp.text}")
+        raise HTTPException(status_code=400, detail="Google token exchange failed")
         
     token_json = token_resp.json()
     access_token = token_json.get("access_token")

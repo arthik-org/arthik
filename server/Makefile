@@ -1,4 +1,4 @@
-.PHONY: env migrate seed start test
+.PHONY: env migrate seed start test lint
 
 env:
 	@echo "Recommended .env template:"
@@ -15,3 +15,6 @@ start:
 
 test:
 	pytest tests/
+
+lint:
+	ruff check .
