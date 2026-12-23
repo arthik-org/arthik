@@ -1,141 +1,96 @@
----
-title: Arthik Concierge
-emoji: 🏨
-colorFrom: blue
-colorTo: gray
-sdk: docker
-pinned: false
----
+# Arthik
 
-# Arthik Concierge Backend
+[![CI](https://github.com/arthik-org/arthik/actions/workflows/server-ci.yml/badge.svg)](https://github.com/arthik-org/arthik/actions/workflows/server-ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
-![Vercel](https://img.shields.io/badge/Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)
-![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-2088FF?style=for-the-badge&logo=github-actions&logoColor=white)
+Arthik is a FastAPI backend for a hotel concierge. It covers user accounts (password and Google sign-in), ranked hotel search, bookings with double-booking protection, PayU payments with invoice PDFs, and a LangGraph chat agent that can search the web and start a booking on a user's behalf.
 
-![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-D71F24?style=for-the-badge&logo=sqlalchemy&logoColor=white)
-![LangGraph](https://img.shields.io/badge/LangGraph-1C3C3C?style=for-the-badge&logo=langchain&logoColor=white)
-![OpenAI](https://img.shields.io/badge/OpenAI-412991?style=for-the-badge&logo=openai&logoColor=white)
-![Pandas](https://img.shields.io/badge/Pandas-150458?style=for-the-badge&logo=pandas&logoColor=white)
-![Power BI](https://img.shields.io/badge/Power_BI-F2C811?style=for-the-badge&logo=power-bi&logoColor=black)
+Live: https://arthik-omega.vercel.app
 
-FastAPI + SQLAlchemy + PayU + Neon Postgres
-
-## High-Level Architecture
+## Architecture
 
 ```mermaid
-graph LR
-    %% Definitions
-    User((Guest))
-    UI[Mobile / Web Frontend]
-
-    subgraph "Serverless API (Vercel)"
-        API[FastAPI Gateway]
-        Auth[Auth Service]
-        Hotel[Hotel Search]
-        Booking[Booking Engine]
-        Payment[Payment Gateway]
-    end
-
-    subgraph "AI Brain (Hugging Face)"
-        Agent[LangGraph Concierge]
-        LLM[GPT-4o / Kimi LLM]
-        Tools[Search & Action Tools]
-    end
-
-    subgraph "Infrastructure"
-        DB[(Neon Postgres)]
-        Redis[[Redis Cache]]
-        PayU([PayU Payment])
-    end
-
-    %% Flow
-    User <==> UI
-    UI <==> API
-
-    %% API Routing
-    API ---> Auth
-    API ---> Hotel
-    API ---> Booking
-    API ---> Payment
-    API <==> Agent
-
-    %% Internal Connections
-    Hotel --- Redis
-    Agent <==> LLM
-    Agent --- Tools
-
-    %% Database Links
-    Auth & Hotel & Booking & Payment & Agent ==> DB
-
-    %% External
-    Payment <==> PayU
-
-    %% Styling
-    classDef core fill:#f9fafd,stroke:#2563eb,stroke-width:2px,color:#1e40af
-    classDef infra fill:#f0fdf4,stroke:#16a34a,stroke-width:2px,color:#166534
-    classDef ai fill:#fff7ed,stroke:#ea580c,stroke-width:2px,color:#9a3412
-
-    class API,Auth,Hotel,Booking,Payment core
-    class DB,Redis,PayU infra
-    class Agent,LLM,Tools ai
+flowchart LR
+  Client[Web / mobile client] --> API[FastAPI]
+  API --> Auth["/auth, /user/"]
+  API --> Hotels["/hotels/"]
+  API --> Booking["/booking/"]
+  API --> Payment["/payment/"]
+  API --> Agent["/agent/chat/"]
+  Agent -->|HTTP + X-Internal-Key| Hotels
+  Agent -->|HTTP + X-Internal-Key| Booking
+  Agent --> LLM[LLM via Baseten]
+  Agent --> Serper[Serper web search]
+  Agent --> Checkpoints[(Postgres checkpoints)]
+  Auth --> DB[(Postgres)]
+  Hotels --> DB
+  Hotels --> Redis[(Redis cache, optional)]
+  Booking --> DB
+  Payment --> DB
+  Payment --> PayU[PayU]
 ```
 
-## Setup
+- `routers/` one module per area: `auth`, `users`, `hotels`, `booking`, `payment`, `agent`.
+- `bot.py` the LangGraph graph: `summarize -> chatbot <-> tool_node`. Tools: `search_places` (Serper) and `book_best_hotel` (calls the service's own `/hotels/search` and `/booking` endpoints). The agent streams server-sent events and checkpoints per-user memory in Postgres.
+- `utils/ranking.py` weighted score of price, rating, facility match and location. `utils/cache.py` optional Redis cache for search.
+- `models.py` / `alembic/` SQLAlchemy models and migrations. `pdfs/invoice.py` invoice generation.
+- Payment flow: `POST /booking` creates a `PENDING` booking and a signed PayU payload; the client posts it to PayU; PayU calls `/payment/callback/*`, which verifies the response hash, merchant key, transaction id and amount before confirming the booking.
 
-1. **Install Dependencies**
+See [API.md](API.md) for endpoints and auth.
 
-   ```bash
-   pip install -r requirements.txt
-   npm install
-   ```
+## Local setup
 
-2. **Environment Variables**
-   Create a `.env` file based on the following template:
+Requires Python 3.12 and Postgres (Neon works). Redis is optional.
 
-   ```env
-   DATABASE_URL=postgres://<user>:<pass>@<host>:5432/<db>
-   SECRET_KEY=...
-   PAYU_MERCHANT_KEY=...
-   PAYU_MERCHANT_SALT=...
-   PAYU_BASE_URL=https://sandbox.payu.in
-   PAYU_SUCCESS_URL=https://<your-domain>/payment/success
-   PAYU_FAILURE_URL=https://<your-domain>/payment/fail
-   PAYU_WEBHOOK_SECRET=...
-   GOOGLE_CLIENT_ID=...
-   GOOGLE_CLIENT_SECRET=...
-   OPENAI_API_KEY=...
-   APP_URL=...
-   PDF_TEMP_PATH=./tmp/pdfs
-   ```
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt        # or: uv sync
+cp .env.example .env                   # then fill in values
+make migrate                           # alembic upgrade head
+make start                             # uvicorn on :8000, docs at /docs
+```
 
-3. **Database Migrations**
+`make seed` runs `seed.ts` (needs `npm install`) to load sample providers and hotels.
 
-   ```bash
-   make migrate
-   ```
+### Environment variables
 
-4. **Seed Data**
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Postgres URL. Falls back to in-memory SQLite if unset (not usable for the agent). |
+| `SECRET_KEY` | JWT signing key. **Required**; the app refuses to start without it. |
+| `INTERNAL_API_KEY` | Shared secret for `/booking/*` and the agent's booking tool. Endpoints reject all requests if unset. |
+| `PAYU_MERCHANT_KEY`, `PAYU_MERCHANT_SALT` | PayU credentials used to sign requests and verify responses. |
+| `PAYU_SUCCESS_URL`, `PAYU_FAILURE_URL` | Public URLs of `/payment/callback/success` and `/failure`. |
+| `FRONTEND_URL` | Where users are redirected after payment / Google sign-in. |
+| `APP_URL` | Public base URL of this API (Google OAuth redirect). |
+| `BACKEND_URL` | Base URL the agent uses to call this API. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth. |
+| `BASETEN_API_KEY` | LLM provider key used by the agent. |
+| `SERPER_API_KEY` | Web search for the agent. |
+| `REDIS_URL` | Optional search cache. |
+| `PDF_TEMP_PATH` | Directory for generated invoices. |
 
-   ```bash
-   make seed
-   ```
+## Tests and lint
 
-5. **Start Server**
-   ```bash
-   make start
-   ```
+```bash
+pip install pytest ruff
+make lint     # ruff check .
+make test     # pytest tests/
+```
 
-## Key Features
+Tests run against in-memory SQLite with dummy credentials. PayU, Google OAuth, Redis, the LLM and Serper are all mocked, so no network or API keys are needed. CI (`.github/workflows/server-ci.yml`) runs the same two commands on every push to `main` and every pull request.
 
-- **Multi-Cloud Deployment**: Backend optimized for Vercel (API) and Hugging Face Spaces (AI) synchronization.
-- **Deterministic Ranking**: Services are ranked using a weighted formula (Price, Rating, Facilities, Location) for optimal discovery.
-- **PayU Integration**: Full-stack payment lifecycle handling with hash security, callbacks, and status tracking.
-- **AI Concierge (LangGraph)**: Stateful chat agent with persistent memory, intent extraction, and autonomous search.
-- **Automated Invoices**: Dynamically generated PDF reports dispatched upon payment confirmation.
+## Deployment
 
-## API Documentation
+- **Docker / Hugging Face Spaces:** the `Dockerfile` serves `main:app` on port 7860. Space metadata lives in [README.hf.md](README.hf.md); `scripts/` holds helper scripts for the Space (they read tokens from the environment).
+- **Vercel:** `vercel.json` routes everything to `api/index.py`.
+- Set the variables above in the host's secret store, run `alembic upgrade head` against the production database, and set `PAYU_SUCCESS_URL` / `PAYU_FAILURE_URL` to the deployed callback URLs.
 
-See [API.md](./API.md) for endpoint details and example curl commands.
+## Known limitations
+
+- `GET /booking/{id}` returns a placeholder confirmed booking for ids that do not exist, because demo-hotel bookings are never stored.
+- Demo hotels are returned when the database has no matching rows.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

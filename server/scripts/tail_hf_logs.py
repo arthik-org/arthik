@@ -1,5 +1,6 @@
-import requests
 import sys
+
+import requests
 from dotenv import dotenv_values
 
 env = dotenv_values(".env")
