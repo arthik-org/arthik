@@ -2,7 +2,9 @@
 
 Arthik is a hotel concierge. Ask for a room in plain language, and it searches, ranks, books, and takes payment.
 
-The hosted API is offline.
+Live client preview: [https://arthik-lilac.vercel.app](https://arthik-lilac.vercel.app)
+
+The hosted API is offline. The Vercel preview serves the static React client from `client/`; set `VITE_BACKEND_URL` and run the server below to use sign-in, bookings, and payments. A root `vercel.json` builds `client/` when the repository is imported into Vercel.
 
 ## Run
 

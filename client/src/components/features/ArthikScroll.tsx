@@ -243,10 +243,10 @@ const ArthikScroll: React.FC = () => {
             {/* Loading */}
             <div ref={loadingRef} className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#050505]">
                 <div className="flex flex-col items-center">
-                    <h2 className="text-white text-5xl font-thin tracking-[1.2em] mb-16 uppercase opacity-80">
+                    <h2 className="text-white text-4xl sm:text-5xl font-thin tracking-[0.5em] sm:tracking-[1.2em] mb-16 uppercase opacity-80 whitespace-nowrap">
                         Arthik
                     </h2>
-                    <div className="w-96 h-[1px] bg-white/10 relative overflow-hidden">
+                    <div className="w-64 sm:w-96 max-w-[80vw] h-[1px] bg-white/10 relative overflow-hidden">
                         <div
                             className="absolute h-full bg-white shadow-[0_0_20px_white] transition-all duration-700 ease-out"
                             style={{ width: `${loadProgress}%` }}
