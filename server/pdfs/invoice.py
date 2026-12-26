@@ -32,12 +32,6 @@ def generate_invoice_pdf(booking, output_path):
     c.drawString(120, height - 330, f"Status: {booking.status}")
     c.drawString(120, height - 350, f"Transaction ID: {booking.payment_id}")
     
-    c.drawString(100, height - 400, "Tax Breakdown (Dummy):")
-    gst = booking.amount * 0.18
-    c.drawString(120, height - 420, f"Base Price: {booking.amount - gst:.2f}")
-    c.drawString(120, height - 440, f"GST (18%): {gst:.2f}")
-    c.drawString(120, height - 460, f"Total: {booking.amount:.2f}")
-    
     c.drawString(100, 100, "System Generated Invoice - No signature required.")
     
     c.showPage()

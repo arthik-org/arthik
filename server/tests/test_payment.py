@@ -292,37 +292,39 @@ def test_callback_redirect_escapes_txnid(client):
     assert "x%26error%3Dpwned%23" in resp.headers["location"]
 
 
-def test_initiate_payment_rejects_non_positive_amount(client, internal_headers):
-    resp = client.post(
-        "/payment/initiate",
-        json={"amount": 0, "email": "a@b.com", "name": "Ada", "phone": "1", "orderId": "o"},
-        headers=internal_headers,
-    )
-    assert resp.status_code == 422
-
-
-def test_initiate_payment_returns_hash(client, internal_headers):
-    resp = client.post(
-        "/payment/initiate",
-        json={
-            "amount": 99.5,
-            "email": "a@b.com",
-            "name": "Ada",
-            "phone": "9999999999",
-            "orderId": "order-1",
-        },
-        headers=internal_headers,
-    )
+def test_initiate_payment_uses_the_stored_booking(client, db_session, internal_headers):
+    booking, _ = _seed_pending_booking(db_session)
+    resp = client.post("/payment/initiate", json={"booking_id": booking.id, "amount": 1}, headers=internal_headers)
     assert resp.status_code == 200
     body = resp.json()
     assert body["key"] == KEY
     assert body["hash"]
-    assert body["amount"] == "99.50"
+    assert body["amount"] == "250.00"
+    assert body["txnid"] == booking.payment_id
+
+
+def test_initiate_payment_needs_a_pending_booking(client, db_session, internal_headers):
+    assert client.post("/payment/initiate", json={"booking_id": 9999}, headers=internal_headers).status_code == 404
+    booking, _ = _seed_pending_booking(db_session)
+    booking.status = "CONFIRMED"
+    db_session.commit()
+    assert client.post("/payment/initiate", json={"booking_id": booking.id}, headers=internal_headers).status_code == 409
+
+
+def test_initiate_payment_needs_configuration(client, db_session, internal_headers, monkeypatch):
+    booking, _ = _seed_pending_booking(db_session)
+    monkeypatch.delenv("PAYU_MERCHANT_SALT")
+    resp = client.post("/payment/initiate", json={"booking_id": booking.id}, headers=internal_headers)
+    assert resp.status_code == 503
 
 
 def test_initiate_payment_requires_internal_key(client):
-    resp = client.post(
-        "/payment/initiate",
-        json={"amount": 10, "email": "a@b.com", "name": "Ada", "phone": "1", "orderId": "o"},
-    )
+    resp = client.post("/payment/initiate", json={"booking_id": 1})
     assert resp.status_code in (401, 422)
+
+
+def test_signed_callback_for_unknown_booking_is_not_success(client, db_session):
+    booking, user = _seed_pending_booking(db_session)
+    form = _success_form(booking, user, udf1="999905")
+    resp = client.post("/payment/callback/success", data=form, follow_redirects=False)
+    assert "unknown_booking" in resp.headers["location"]

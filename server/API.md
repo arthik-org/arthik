@@ -33,7 +33,7 @@ curl -X POST localhost:8000/auth/token -d "username=ada&password=s3cret-pass"
 
 ## Hotels
 
-`GET /hotels/search` query params: `location`, `budget_min`, `budget_max`, `rating_min`, `facilities` (comma separated tags). Returns up to 20 `{service, score}` items ranked by price, rating, facility match and location. If the database has no matching hotels, a small built-in set of demo hotels (ids `999901`-`999905`) is returned. Results are cached in Redis when `REDIS_URL` is set.
+`GET /hotels/search` query params: `location`, `budget_min`, `budget_max`, `rating_min`, `facilities` (comma separated tags). Returns up to 20 `{service, score}` items ranked by price, rating, facility match and location. Optional `checkin` and `checkout` (`YYYY-MM-DD`) leave out hotels already booked in that range. An empty list means nothing matches; there are no placeholder hotels. Results are cached in Redis when `REDIS_URL` is set.
 
 ## Bookings (internal key)
 
@@ -43,7 +43,8 @@ curl -X POST localhost:8000/auth/token -d "username=ada&password=s3cret-pass"
 
 ## Payments
 
-- `POST /payment/initiate` (internal key) JSON `{amount (>0), email, name, phone, orderId}` returns a signed PayU payload.
+- `POST /payment/initiate` (internal key) JSON `{booking_id}` returns a signed PayU payload for that pending booking; amount and payer come from the database. Returns 503 when PayU is not configured.
+- `GET /user/bookings/{id}/invoice` (user token) downloads the invoice for your own confirmed booking.
 - `POST /payment/callback/success` and `POST /payment/callback/failure`: PayU form posts. The response hash, merchant key, transaction id and amount are verified before a booking moves `PENDING -> CONFIRMED` (invoice PDF generated) or `PENDING -> FAILED`. Confirmed bookings are never downgraded and replays are ignored. The browser is redirected (303) to `FRONTEND_URL/payment/success|failure`.
 
 ## Agent (JWT)

@@ -2,10 +2,13 @@
 
 from datetime import datetime
 
+import pytest
+from sqlalchemy.exc import IntegrityError
+
 import models
 from tests.test_booking_txn import _seed_user_and_service
 
-SLOT = "2026-09-01T10:00:00"
+SLOT = "2099-09-01T10:00:00"
 
 
 def _payload(user, service, **kw):
@@ -58,13 +61,45 @@ def test_payu_payload_amount_matches_service_price(client, db_session, internal_
     assert body["payu_payload"]["udf1"] == str(body["booking_id"])
 
 
-def test_mock_hotel_booking_returns_payload_without_persisting(client, db_session, internal_headers):
+def test_placeholder_hotels_cannot_be_booked(client, db_session, internal_headers):
     user, _ = _seed_user_and_service(db_session)
     resp = client.post("/booking", json={"user_id": user.id, "service_id": 999905, "booking_datetime": SLOT},
                        headers=internal_headers)
-    assert resp.status_code == 200
-    assert resp.json()["payu_payload"]["amount"] == "8500.00"
-    assert db_session.query(models.Booking).count() == 0
+    assert resp.status_code == 404
+
+
+def test_missing_booking_is_not_reported_as_confirmed(client, internal_headers):
+    assert client.get("/booking/424242", headers=internal_headers).status_code == 404
+
+
+def test_database_rejects_a_second_live_booking_for_a_slot(db_session):
+    user, service = _seed_user_and_service(db_session)
+    for _ in range(2):
+        db_session.add(models.Booking(user_id=user.id, service_id=service.id, status="PENDING",
+                                      booking_datetime=datetime(2026, 9, 1), amount=100.0))
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+
+def test_invoice_is_only_for_its_owner(client, db_session):
+    def token(name):
+        client.post("/auth/", json={"username": name, "email": f"{name}@example.com", "first_name": "A",
+                                    "last_name": "B", "password": "test-password", "role": "guest"})
+        data = {"username": name, "password": "test-password"}
+        return {"Authorization": f"Bearer {client.post('/auth/token', data=data).json()['access_token']}"}
+
+    owner, other = token("owner"), token("other")
+    _, service = _seed_user_and_service(db_session)
+    user = db_session.query(models.Users).filter_by(username="owner").one()
+    booking = models.Booking(user_id=user.id, service_id=service.id, status="CONFIRMED",
+                             booking_datetime=datetime(2026, 9, 1), amount=100.0)
+    db_session.add(booking)
+    db_session.commit()
+    url = f"/user/bookings/{booking.id}/invoice"
+    assert client.get(url, headers=owner).status_code == 200
+    assert client.get(url, headers=other).status_code == 404
+    assert client.get("/user/bookings", headers=owner).json()[0]["destination"] == "Test Hotel"
 
 
 def test_download_invoice(client, db_session, internal_headers, tmp_path):

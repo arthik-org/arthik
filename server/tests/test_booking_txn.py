@@ -39,7 +39,7 @@ def test_create_booking_starts_pending(client, db_session, internal_headers):
     payload = {
         "user_id": user.id,
         "service_id": service.id,
-        "booking_datetime": "2026-05-12T10:00:00",
+        "booking_datetime": "2099-05-12T10:00:00",
         "special_requests": "Late checkout",
     }
     resp = client.post("/booking", json=payload, headers=internal_headers)
@@ -59,7 +59,7 @@ def test_double_booking_rejected(client, db_session, internal_headers):
     payload = {
         "user_id": user.id,
         "service_id": service.id,
-        "booking_datetime": "2026-05-12T10:00:00",
+        "booking_datetime": "2099-05-12T10:00:00",
         "special_requests": "None",
     }
     resp1 = client.post("/booking", json=payload, headers=internal_headers)

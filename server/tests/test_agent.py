@@ -84,11 +84,11 @@ def _mock_client(search_resp, booking_resp=None):
     return cm, client
 
 
-def _run_booking_tool(cm, location="Delhi", user_id="u1"):
+def _run_booking_tool(cm, location="Delhi", user_id="u1", check_in="2099-01-05"):
     import asyncio
 
     with patch("bot.httpx.AsyncClient", return_value=cm):
-        out = asyncio.run(bot.book_best_hotel.ainvoke({"location": location}, config={"configurable": {"user_id": user_id}}))
+        out = asyncio.run(bot.book_best_hotel.ainvoke({"location": location, "check_in_date": check_in}, config={"configurable": {"user_id": user_id}}))
     return json.loads(out)
 
 
@@ -101,6 +101,7 @@ def test_booking_tool_success_uses_internal_key():
     assert result["payu_payload"] == {"hash": "h"}
     assert "X-Internal-Key" in client.post.call_args.kwargs["headers"]
     assert client.post.call_args.kwargs["json"]["service_id"] == 7
+    assert client.post.call_args.kwargs["json"]["booking_datetime"] == "2099-01-05T14:00:00"
     assert client.get.call_args.kwargs["params"]["location"] == "Delhi"
 
 
@@ -111,6 +112,13 @@ def test_booking_tool_no_hotels_and_api_error():
     cm, _ = _mock_client(_http_response(200, hotels), _http_response(400, text="slot taken"))
     result = _run_booking_tool(cm)
     assert result["status"] == "error" and "400" in result["message"]
+
+
+def test_booking_tool_refuses_to_guess_or_backdate():
+    for check_in in ("tomorrow", "2000-01-01"):
+        cm, client = _mock_client(_http_response(200, []))
+        assert _run_booking_tool(cm, check_in=check_in)["status"] == "error"
+        client.post.assert_not_called()
 
 
 def test_unknown_tool_call_still_gets_a_reply():

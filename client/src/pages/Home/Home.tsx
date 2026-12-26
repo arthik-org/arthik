@@ -26,6 +26,30 @@ interface Message {
     role: 'user' | 'assistant';
     content: string;
     flows: FlowItem[];
+    payment?: Payment;
+}
+
+interface Payment {
+    hotel: string;
+    price: number;
+    checkIn?: string;
+    payload: Record<string, string>;
+}
+
+/** Sends the signed payload to PayU's test gateway. Runs only from the user's click. */
+function payWithPayU(payload: Record<string, string>) {
+    const form = document.createElement("form");
+    form.method = "POST";
+    form.action = "https://test.payu.in/_payment";
+    Object.entries(payload).forEach(([name, value]) => {
+        const field = document.createElement("input");
+        field.type = "hidden";
+        field.name = name;
+        field.value = value;
+        form.appendChild(field);
+    });
+    document.body.appendChild(form);
+    form.submit();
 }
 
 export function Home() {
@@ -138,29 +162,14 @@ export function Home() {
                             if (data.type === "content") {
                                 lastMsg.content = (lastMsg.content || "") + (data.content || "");
                             } else if (data.type === "payment_initiation") {
-                                // 1. Signal the redirect in the UI
-                                lastMsg.content = (lastMsg.content || "") + "\n\n**Booking initiated! Redirecting to secure payment...**";
                                 setIsStreaming(false);
-
-                                // 2. Handle the PayU Redirect
-                                const { payu_payload } = data;
-                                if (payu_payload) {
-                                    setTimeout(() => {
-                                        const form = document.createElement("form");
-                                        form.method = "POST";
-                                        form.action = "https://test.payu.in/_payment";
-
-                                        Object.keys(payu_payload).forEach(key => {
-                                            const hiddenField = document.createElement("input");
-                                            hiddenField.type = "hidden";
-                                            hiddenField.name = key;
-                                            hiddenField.value = payu_payload[key];
-                                            form.appendChild(hiddenField);
-                                        });
-
-                                        document.body.appendChild(form);
-                                        form.submit();
-                                    }, 1500); // Slight delay for user to read the message
+                                if (data.payu_payload) {
+                                    lastMsg.payment = {
+                                        hotel: data.hotel_name,
+                                        price: data.price,
+                                        checkIn: data.check_in,
+                                        payload: data.payu_payload,
+                                    };
                                 }
                             } else if (data.type === "end" || data.type === "chat_end") {
                                 setIsStreaming(false);
@@ -379,6 +388,21 @@ export function Home() {
                                                         )}
 
                                                         <div className="prose prose-slate prose-sm max-w-none">
+                                                            {msg.payment && (
+                                                                <div className="mb-3 rounded-2xl border border-[#dadce0] p-4">
+                                                                    <p className="font-bold">{msg.payment.hotel}</p>
+                                                                    <p className="text-sm text-slate-500">
+                                                                        Check-in {msg.payment.checkIn} · INR {msg.payment.price.toLocaleString("en-IN")} · not confirmed until paid
+                                                                    </p>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => payWithPayU(msg.payment!.payload)}
+                                                                        className="mt-3 rounded-xl bg-[#1a73e8] px-4 py-2 text-sm font-bold text-white"
+                                                                    >
+                                                                        Confirm and pay (PayU test)
+                                                                    </button>
+                                                                </div>
+                                                            )}
                                                             {msg.content ? (
                                                                 <ReactMarkdown>{msg.content}</ReactMarkdown>
                                                             ) : (

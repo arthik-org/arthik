@@ -1,7 +1,7 @@
 import datetime
 import uuid
 
-from sqlalchemy import JSON, Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import relationship
 
 from database import Base
@@ -69,5 +69,9 @@ class Booking(Base):
     user = relationship("Users", back_populates="bookings")
     service = relationship("Service", back_populates="bookings")
 
-# Index for double booking prevention: service + datetime
-Index('idx_service_datetime', Booking.service_id, Booking.booking_datetime)
+INACTIVE_STATUSES = ('CANCELLED', 'FAILED')
+
+# At most one live booking per service and time, enforced by the database.
+_ACTIVE = text("status NOT IN ('CANCELLED', 'FAILED')")
+Index('uq_active_booking_slot', Booking.service_id, Booking.booking_datetime,
+      unique=True, postgresql_where=_ACTIVE, sqlite_where=_ACTIVE)
