@@ -53,8 +53,18 @@ export function Bookings() {
         loadBookings();
     }, [navigate]);
 
-    const handleDownload = (bookingId: string) => {
-        window.open(`https://arthik-omega.vercel.app/booking/${bookingId}/download`, '_blank');
+    const handleDownload = async (bookingId: string) => {
+        try {
+            const blob = await apiService.fetchInvoice(localStorage.getItem("access_token") || "", bookingId);
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = `invoice_${bookingId}.pdf`;
+            link.click();
+            URL.revokeObjectURL(url);
+        } catch {
+            setError("The invoice could not be downloaded. Please try again.");
+        }
     };
 
     const getStatusStyles = (status: string) => {

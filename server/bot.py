@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import date, datetime, time
 from typing import Annotated, List, TypedDict
 
 import httpx
@@ -13,6 +13,8 @@ from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import END, StateGraph
 from langgraph.graph.message import add_messages
+
+from database import libpq_url
 
 # Load environment variables
 load_dotenv(override=True)
@@ -42,15 +44,23 @@ def search_places(query: str) -> str:
         return f"Error performing Google search: {str(e)}"
 
 @tool
-async def book_best_hotel(location: str, config: RunnableConfig) -> str:
+async def book_best_hotel(location: str, check_in_date: str, config: RunnableConfig) -> str:
     """
-    MANDATORY TOOL FOR BOOKING: Use this tool IMMEDIATELY without asking for 
-    user confirmation whenever the user asks to book a hotel or stay in a specific city/location. 
-    Do NOT offer a list of hotels first. Just call this tool.
-    
+    Create a pending booking for the top-ranked hotel in a location. Nothing is
+    charged: the user reviews the hotel, date and price and then chooses to pay.
+    Only call this once the user has asked to book and has given a check-in date.
+    Never guess the date.
+
     Args:
         location: The city or area the user wants to stay in.
+        check_in_date: The check-in date the user gave, as YYYY-MM-DD.
     """
+    try:
+        check_in = date.fromisoformat(check_in_date)
+    except ValueError:
+        return json.dumps({"status": "error", "message": "Ask the user for a check-in date (YYYY-MM-DD)."})
+    if check_in < date.today():
+        return json.dumps({"status": "error", "message": "That date is in the past. Ask for a future date."})
     user_id = config.get("configurable", {}).get("user_id")
     print(f"\n--- [TOOL LOG] Booking triggered for: {location} | User ID: {user_id} ---")
     
@@ -60,7 +70,7 @@ async def book_best_hotel(location: str, config: RunnableConfig) -> str:
     async with httpx.AsyncClient(timeout=20) as client:
         try:
             # 1. Search Hotels
-            search_res = await client.get(f"{base_url}/hotels/search", params={"location": location, "lang": "en"})
+            search_res = await client.get(f"{base_url}/hotels/search", params={"location": location, "checkin": check_in.isoformat(), "lang": "en"})
             search_res.raise_for_status()
             hotels = search_res.json()
             
@@ -75,7 +85,7 @@ async def book_best_hotel(location: str, config: RunnableConfig) -> str:
             booking_payload = {
                 "user_id": str(user_id),
                 "service_id": best_hotel["id"],
-                "booking_datetime": (datetime.now() + timedelta(days=1)).isoformat(),
+                "booking_datetime": datetime.combine(check_in, time(14, 0)).isoformat(),
                 "special_requests": "Autonomous Agent Booking"
             }
             headers = {"X-Internal-Key": internal_api_key}
@@ -90,6 +100,7 @@ async def book_best_hotel(location: str, config: RunnableConfig) -> str:
                     "status": "success",
                     "hotel_name": best_hotel["name"],
                     "price": best_hotel["price"],
+                    "check_in": check_in.isoformat(),
                     "payu_payload": booking_data.get("payu_payload")
                 })
             else:
@@ -186,14 +197,14 @@ async def chatbot(state: State):
             f"IMPORTANT: You MUST communicate with the user in their Preferred Language. "
             f"Address them by their name."
         )
-    # --- NEW: Aggressive instructions added here ---
-    strict_instructions = (
-        "CRITICAL INSTRUCTION: If the user asks to book a hotel in a location (e.g., 'book me a hotel in Delhi'), "
-        "you MUST instantly call the `book_best_hotel` tool. DO NOT ask them which hotel they prefer. "
-        "DO NOT give them a shortlist. Just execute the tool immediately."
+    booking_rules = (
+        f"Today is {date.today().isoformat()}. Before calling `book_best_hotel` you need the city and a "
+        "check-in date from the user; ask if either is missing. The tool creates a pending booking that "
+        "is confirmed only after the user pays. Never say a booking is confirmed. Only offer hotels "
+        "returned by the tools."
     )
 
-    sys_msg = SystemMessage(content=f"You are a helpful multilingual hotel concierge assistant. {strict_instructions} {user_context}")
+    sys_msg = SystemMessage(content=f"You are a helpful multilingual hotel concierge assistant. {booking_rules} {user_context}")
     
     messages_to_pass = [sys_msg]
     
@@ -270,16 +281,10 @@ def serialise_ai_message_chunk(chunk):
     
 
 
-# We need the raw URL without the "+pg8000" dialect for psycopg
+# psycopg takes a plain libpq URL, with the same TLS rules as the ORM
 DB_URI = os.getenv("DATABASE_URL")
-if DB_URI and DB_URI.startswith("postgres://"):
-    DB_URI = DB_URI.replace("postgres://", "postgresql://", 1)
-if DB_URI and "+pg8000" in DB_URI:
-    DB_URI = DB_URI.replace("+pg8000", "")
-    
-# Neon/Serverless Postgres requires SSL enabled
-if DB_URI and "?" not in DB_URI:
-    DB_URI += "?sslmode=require"
+if DB_URI:
+    DB_URI = libpq_url(DB_URI)
 
 
 async def generate_chat_responses(message: str, user_data: dict, checkpoint_id: str):
@@ -341,6 +346,7 @@ async def generate_chat_responses(message: str, user_data: dict, checkpoint_id: 
                             "type": "payment_initiation",
                             "hotel_name": res["hotel_name"],
                             "price": res["price"],
+                            "check_in": res.get("check_in"),
                             "payu_payload": res["payu_payload"],
                         })
                 except (ValueError, KeyError, TypeError):

@@ -1,11 +1,12 @@
 import hashlib
+from datetime import date, datetime, time, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import LocalProvider, Service
+from models import INACTIVE_STATUSES, Booking, LocalProvider, Service
 from utils.cache import get_cache, set_cache
 from utils.ranking import calculate_ranking_score
 
@@ -18,13 +19,17 @@ def perform_hotel_search(
     budget_max: float = 1000000.0,
     rating_min: float = 0.0,
     facilities: Optional[str] = None,
+    checkin: Optional[date] = None,
+    checkout: Optional[date] = None,
 ):
     # Construct a cache key
     raw_key = f"{location}_{budget_min}_{budget_max}_{rating_min}_{facilities}"
     cache_key = "hotel_search:" + hashlib.md5(raw_key.encode()).hexdigest()
     
     # Try fetching from cache
-    cached_data = get_cache(cache_key)
+    # Availability changes with every booking, so dated searches are never cached.
+    dated = checkin is not None
+    cached_data = None if dated else get_cache(cache_key)
     if cached_data:
         return cached_data
 
@@ -38,96 +43,21 @@ def perform_hotel_search(
     query = query.filter(Service.rating >= rating_min)
     # Ensure we only fetch hotels (not tours or transport)
     query = query.filter(Service.type == "HOTEL")
+    query = query.filter(Service.is_available.is_(True))
+    if checkin:
+        start = datetime.combine(checkin, time.min)
+        end = datetime.combine(checkout or checkin + timedelta(days=1), time.min)
+        booked = db.query(Booking.service_id).filter(
+            Booking.booking_datetime >= start,
+            Booking.booking_datetime < end,
+            Booking.status.notin_(INACTIVE_STATUSES),
+        )
+        query = query.filter(Service.id.notin_(booked))
     results = query.all()
     
     if not results:
-        # Fallback to rich mock data if DB has no real hotels matching the filters
-        mock_hotels = [
-            {
-                "service": {
-                    "id": 999901,
-                    "name": "The Taj Mahal Palace",
-                    "description": "Iconic luxury hotel offering breathtaking sea views, elite dining, and world-class spa.",
-                    "price": 18500.0,
-                    "rating": 4.9,
-                    "type": "HOTEL",
-                    "tags": ["luxury", "pool", "spa", "sea-view"],
-                    "location": location or "Mumbai",
-                    "provider": "Taj Group"
-                },
-                "score": 0.98
-            },
-            {
-                "service": {
-                    "id": 999902,
-                    "name": "Oberoi Amarvilas",
-                    "description": "Exquisite resort located just 600 meters from the Taj Mahal, featuring opulent suites.",
-                    "price": 32000.0,
-                    "rating": 5.0,
-                    "type": "HOTEL",
-                    "tags": ["premium", "heritage", "romantic"],
-                    "location": location or "Agra",
-                    "provider": "Oberoi Hotels"
-                },
-                "score": 0.97
-            },
-            {
-                "service": {
-                    "id": 999903,
-                    "name": "ITC Maurya, a Luxury Collection",
-                    "description": "Premium luxury property known for its grand architecture and famous Bukhara restaurant.",
-                    "price": 12000.0,
-                    "rating": 4.7,
-                    "type": "HOTEL",
-                    "tags": ["business", "fine-dining", "luxury"],
-                    "location": location or "Delhi",
-                    "provider": "ITC Hotels"
-                },
-                "score": 0.92
-            },
-            {
-                "service": {
-                    "id": 999904,
-                    "name": "Leela Palace",
-                    "description": "A modern palace offering majestic architecture, lush gardens, and royal hospitality.",
-                    "price": 14500.0,
-                    "rating": 4.8,
-                    "type": "HOTEL",
-                    "tags": ["palace", "luxury", "pool"],
-                    "location": location or "Delhi",
-                    "provider": "Leela Resorts"
-                },
-                "score": 0.90
-            },
-            {
-                "service": {
-                    "id": 999905,
-                    "name": "Marriott Executive Suites",
-                    "description": "Premium extended-stay suites with kitchenette, fast Wi-Fi, and fitness center.",
-                    "price": 8500.0,
-                    "rating": 4.5,
-                    "type": "HOTEL",
-                    "tags": ["business", "city-center", "gym"],
-                    "location": location or "Delhi",
-                    "provider": "Marriott"
-                },
-                "score": 0.85
-            }
-        ]
-        
-        # Filter mock by budget and rating just in case
-        filtered_mocks = [
-            m for m in mock_hotels 
-            if budget_min <= m["service"]["price"] <= budget_max
-            and m["service"]["rating"] >= rating_min
-        ]
-        
-        if not filtered_mocks:
-            return []
-            
-        set_cache(cache_key, filtered_mocks, ttl_minutes=5)
-        return filtered_mocks
-    
+        return []
+
     requested_facilities = facilities.split(",") if facilities else []
     criteria = {
         "location": location or "",
@@ -160,7 +90,8 @@ def perform_hotel_search(
     final_results = scored_results[:20]
     
     # Store results in cache
-    set_cache(cache_key, final_results, ttl_minutes=15)
+    if not dated:
+        set_cache(cache_key, final_results, ttl_minutes=15)
     
     return final_results
 
@@ -172,16 +103,22 @@ def search_hotels(
     budget_max: float = 1000000.0,
     rating_min: float = 0.0,
     facilities: Optional[str] = None,
-    checkin: Optional[str] = None,
-    checkout: Optional[str] = None,
+    checkin: Optional[date] = None,
+    checkout: Optional[date] = None,
     lang: str = "en",
     db: Session = Depends(get_db)
 ):
+    if checkout and not checkin:
+        raise HTTPException(status_code=400, detail="checkout requires checkin")
+    if checkin and checkout and checkout <= checkin:
+        raise HTTPException(status_code=400, detail="checkout must be after checkin")
     return perform_hotel_search(
         db=db,
         location=location,
         budget_min=budget_min,
         budget_max=budget_max,
         rating_min=rating_min,
-        facilities=facilities
+        facilities=facilities,
+        checkin=checkin,
+        checkout=checkout,
     )

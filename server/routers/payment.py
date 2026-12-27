@@ -4,14 +4,15 @@ import logging
 import os
 import urllib.parse
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from database import get_db
 from internal_auth import verify_internal_key
-from models import Booking
+from models import INACTIVE_STATUSES, Booking, booking_hold_cutoff
+from payu import payu_credentials
 from pdfs.invoice import generate_invoice_pdf
 
 logger = logging.getLogger(__name__)
@@ -20,43 +21,49 @@ router = APIRouter(prefix="/payment", tags=["payment"])
 
 
 class InitiatePayment(BaseModel):
-    amount: float = Field(gt=0)
-    email: str
-    name: str
-    phone: str
-    orderId: str
+    booking_id: int
 
 
 @router.post("/initiate")
-async def initiate_payment(payment_in: InitiatePayment, _auth: None = Depends(verify_internal_key)):
-    """
-    Direct initiation endpoint mirroring the TypeScript structure.
-    Useful for manual triggers or frontend-driven payment flows.
-    """
-    merchant_key = os.getenv("PAYU_MERCHANT_KEY", "")
-    salt = os.getenv("PAYU_MERCHANT_SALT", "")
-    txnid = f"TXN_{payment_in.orderId}_{int(os.getpid())}"
-    amount_str = f"{payment_in.amount:.2f}"
+def initiate_payment(
+    payment_in: InitiatePayment,
+    db: Session = Depends(get_db),
+    _auth: None = Depends(verify_internal_key),
+):
+    """Sign a payment for a stored pending booking. Amount and payer come from the database."""
+    merchant_key, salt = payu_credentials()
+    booking = db.query(Booking).filter(Booking.id == payment_in.booking_id).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    if booking.status != "PENDING" or not booking.payment_id:
+        raise HTTPException(status_code=409, detail="Booking is not awaiting payment")
+    if booking.created_at and booking.created_at < booking_hold_cutoff():
+        raise HTTPException(status_code=409, detail="This booking expired; please book again")
+
+    txnid = booking.payment_id
+    amount_str = f"{booking.amount:.2f}"
+    productinfo = booking.service.name
+    firstname = booking.user.first_name or "Guest"
+    email = booking.user.email
 
     # Hash sequence: key|txnid|amount|productinfo|firstname|email|udf1|udf2|udf3|udf4|udf5||||||salt
     hash_string = (
-        f"{merchant_key}|{txnid}|{amount_str}|{payment_in.orderId}|{payment_in.name}|"
-        f"{payment_in.email}|{payment_in.orderId}||||||||||{salt}"
+        f"{merchant_key}|{txnid}|{amount_str}|{productinfo}|{firstname}|"
+        f"{email}|{booking.id}||||||||||{salt}"
     )
-    payment_hash = hashlib.sha512(hash_string.encode()).hexdigest()
 
     return {
         "key": merchant_key,
         "txnid": txnid,
         "amount": amount_str,
-        "productinfo": payment_in.orderId,
-        "firstname": payment_in.name,
-        "email": payment_in.email,
-        "phone": payment_in.phone,
-        "udf1": payment_in.orderId,
+        "productinfo": productinfo,
+        "firstname": firstname,
+        "email": email,
+        "phone": "9999999999",  # placeholder; accounts store no phone number
+        "udf1": str(booking.id),
         "surl": os.getenv("PAYU_SUCCESS_URL"),
         "furl": os.getenv("PAYU_FAILURE_URL"),
-        "hash": payment_hash,
+        "hash": hashlib.sha512(hash_string.encode()).hexdigest(),
         "service_provider": "payu_paisa",
     }
 
@@ -100,8 +107,9 @@ async def payu_success_callback(request: Request, db: Session = Depends(get_db))
     status = form_dict.get("status")
     logger.info("PayU success callback received for %s", txnid)
 
-    is_valid = verify_payu_hash(form_dict, os.getenv("PAYU_MERCHANT_SALT", ""))
-    key_ok = hmac.compare_digest(str(form_dict.get("key", "")), os.getenv("PAYU_MERCHANT_KEY", ""))
+    merchant_key, salt = payu_credentials()
+    is_valid = verify_payu_hash(form_dict, salt)
+    key_ok = hmac.compare_digest(str(form_dict.get("key", "")), merchant_key)
 
     if not (is_valid and key_ok and status == "success"):
         logger.warning("PayU verification failed for %s (hash=%s, key=%s, status=%s)", txnid, is_valid, key_ok, status)
@@ -118,10 +126,13 @@ async def payu_success_callback(request: Request, db: Session = Depends(get_db))
 
     try:
         if booking is None:
-            # Mock-hotel bookings are never persisted; the signed callback is all there is.
-            logger.info("Booking %s not found in DB (mock booking?)", booking_id)
+            logger.warning("Signed callback for unknown booking %s", booking_id)
+            return RedirectResponse(_frontend_url("failure", txnid=txnid, error="unknown_booking"), status_code=303)
         elif booking.status == "CONFIRMED":
             logger.info("Booking %s already confirmed; ignoring replay", booking_id)
+        elif booking.status == "CANCELLED":
+            logger.warning("Payment received for cancelled booking %s", booking_id)
+            return RedirectResponse(_frontend_url("failure", txnid=txnid, error="booking_cancelled"), status_code=303)
         else:
             if booking.payment_id and booking.payment_id != txnid:
                 logger.warning("txnid mismatch for booking %s", booking_id)
@@ -129,6 +140,14 @@ async def payu_success_callback(request: Request, db: Session = Depends(get_db))
             if not _amount_matches(form_dict.get("amount"), booking.amount):
                 logger.warning("Amount mismatch for booking %s", booking_id)
                 return RedirectResponse(_frontend_url("failure", txnid=txnid, error="amount_mismatch"), status_code=303)
+            if booking.status == "FAILED" and db.query(Booking).filter(
+                Booking.id != booking.id,
+                Booking.service_id == booking.service_id,
+                Booking.booking_datetime == booking.booking_datetime,
+                Booking.status.notin_(INACTIVE_STATUSES),
+            ).first():
+                logger.error("REFUND NEEDED: %s paid for expired booking %s; slot taken", txnid, booking_id)
+                return RedirectResponse(_frontend_url("failure", txnid=txnid, error="booking_expired"), status_code=303)
             booking.status = "CONFIRMED"
             try:
                 pdf_path = os.path.join(os.getenv("PDF_TEMP_PATH", "/tmp"), f"invoice_{booking.id}.pdf")
@@ -153,7 +172,7 @@ async def payu_failure_callback(request: Request, db: Session = Depends(get_db))
     logger.info("PayU failure callback received for %s", txnid)
 
     # Only a correctly signed callback may change booking state, and only while it is still pending.
-    signed = verify_payu_hash(form_dict, os.getenv("PAYU_MERCHANT_SALT", ""))
+    signed = verify_payu_hash(form_dict, payu_credentials()[1])
     booking_id = form_dict.get("udf1")
     if signed and booking_id:
         try:

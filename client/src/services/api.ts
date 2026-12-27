@@ -1,5 +1,5 @@
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
-const CHAT_BACKEND_URL = "https://sreecharan-desu-arthikbackend.hf.space";
+const CHAT_BACKEND_URL = import.meta.env.VITE_CHAT_BACKEND_URL || "https://sreecharan-desu-arthikbackend.hf.space";
 
 export const apiService = {
     async fetchUser(token: string) {
@@ -28,6 +28,14 @@ export const apiService = {
         });
         if (!response.ok) throw new Error("Failed to fetch bookings");
         return response.json();
+    },
+
+    async fetchInvoice(token: string, bookingId: string) {
+        const response = await fetch(`${BACKEND_URL}/user/bookings/${bookingId}/invoice`, {
+            headers: { "Authorization": `Bearer ${token}` }
+        });
+        if (!response.ok) throw new Error("Failed to fetch invoice");
+        return response.blob();
     },
 
     async chat(token: string, message: string) {

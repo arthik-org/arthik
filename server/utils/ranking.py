@@ -14,15 +14,15 @@ def calculate_ranking_score(service, criteria, price_min, price_max):
         price_score = 1.0 - (price_val - price_min) / (price_max - price_min)
     
     # Rating Score
-    rating_score = (service.rating or 0) / 5.0
+    rating_score = max(0.0, min(5.0, service.rating or 0)) / 5.0
     
     # Facility Score
-    requested_facilities = criteria.get('facilities', [])
+    requested_facilities = {f.strip().lower() for f in criteria.get('facilities', []) if f.strip()}
     if not requested_facilities:
         facility_score = 1.0
     else:
-        service_tags = service.tags or []
-        matched = len(set(requested_facilities) & set(service_tags))
+        service_tags = {str(t).strip().lower() for t in service.tags or []}
+        matched = len(requested_facilities & service_tags)
         facility_score = matched / len(requested_facilities)
     
     # Location Score

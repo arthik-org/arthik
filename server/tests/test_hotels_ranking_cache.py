@@ -1,5 +1,6 @@
 """Hotel search against real rows, ranking maths and the Redis cache wrapper."""
 
+from datetime import datetime
 from types import SimpleNamespace
 
 import models
@@ -41,10 +42,26 @@ def test_search_budget_and_rating_filters(client, db_session):
     assert [r["service"]["name"] for r in body] == ["Pricey Plain"]
 
 
-def test_search_fallback_respects_filters(client):
-    names = [r["service"]["name"] for r in client.get("/hotels/search", params={"budget_max": 10000}).json()]
-    assert names == ["Marriott Executive Suites"]
-    assert client.get("/hotels/search", params={"budget_max": 10}).json() == []
+def test_search_returns_nothing_rather_than_placeholders(client):
+    assert client.get("/hotels/search", params={"location": "goa"}).json() == []
+
+
+def test_search_checks_dates_and_availability(client, db_session):
+    _seed(db_session)
+    hotel = db_session.query(models.Service).filter_by(name="Cheap Pool").one()
+    db_session.add(models.Booking(service_id=hotel.id, status="PENDING", amount=1000,
+                                  booking_datetime=datetime(2099, 3, 2, 14)))
+    db_session.commit()
+    params = {"location": "goa", "checkin": "2099-03-01", "checkout": "2099-03-04"}
+    names = [r["service"]["name"] for r in client.get("/hotels/search", params=params).json()]
+    assert names == ["Pricey Plain"]
+    params["checkout"] = "2099-03-01"
+    assert client.get("/hotels/search", params=params).status_code == 400
+
+
+def test_ranking_stays_in_range_for_bad_ratings():
+    svc = SimpleNamespace(price=100, rating=50, tags=["Pool"], location="Goa", provider=None)
+    assert calculate_ranking_score(svc, {"location": "goa", "facilities": ["pool", "pool"]}, 100, 100) == 1.0
 
 
 def test_search_rejects_non_numeric_budget(client):

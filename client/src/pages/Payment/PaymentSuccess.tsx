@@ -8,12 +8,6 @@ const PaymentSuccess: React.FC = () => {
     const [searchParams] = useSearchParams();
     const txnid = searchParams.get('txnid');
 
-    const handleDownload = () => {
-        if (txnid) {
-            window.open(`https://arthik-omega.vercel.app/booking/${txnid}/download`, '_blank');
-        }
-    };
-
     return (
         <div className="min-h-screen bg-[#050510] flex items-center justify-center p-4">
             <div className="absolute inset-0 bg-gradient-to-br from-emerald-500/5 via-transparent to-blue-500/5 pointer-events-none" />
@@ -37,7 +31,7 @@ const PaymentSuccess: React.FC = () => {
                     </div>
                     <div className="text-center p-4">
                         <p className="text-zinc-400 text-sm">
-                            A confirmation email along with your digital invoice has been sent to your registered address.
+                            Your invoice is available under My Bookings.
                         </p>
                     </div>
                 </CardContent>
@@ -48,13 +42,11 @@ const PaymentSuccess: React.FC = () => {
                             <ArrowRight className="w-4 h-4" />
                         </Link>
                     </Button>
-                    <Button
-                        onClick={handleDownload}
-                        variant="ghost"
-                        className="w-full border border-zinc-800 text-zinc-300 hover:bg-zinc-900 h-12"
-                    >
-                        <Download className="w-4 h-4 mr-2" />
-                        Download PDF Invoice
+                    <Button asChild variant="ghost" className="w-full border border-zinc-800 text-zinc-300 hover:bg-zinc-900 h-12">
+                        <Link to="/bookings">
+                            <Download className="w-4 h-4 mr-2" />
+                            Get the invoice from My Bookings
+                        </Link>
                     </Button>
                 </CardFooter>
             </Card>
