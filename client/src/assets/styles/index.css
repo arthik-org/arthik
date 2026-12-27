@@ -149,3 +149,7 @@ html.lenis body {
   --sidebar-border: oklch(0.3 0 0);
   --sidebar-ring: oklch(1 0 0 / 0.2);
 }
+html,
+body {
+  overflow-x: clip;
+}
