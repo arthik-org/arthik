@@ -309,7 +309,7 @@ const ArthikScroll: React.FC = () => {
                 {/* Slide 2: The Agent */}
                 <div className="h-screen flex items-center justify-start px-32">
                     <div className="slide-2 max-w-2xl bg-white/[0.01] backdrop-blur-2xl p-16 rounded-[3rem] border border-white/10 relative shadow-2xl overflow-hidden group">
-                        <div className="absolute top-0 right-0 p-10 text-[9px] text-white/10 font-mono tracking-widest leading-loose">
+                        <div aria-hidden="true" className="absolute top-0 right-0 p-10 text-[9px] text-white/10 font-mono tracking-widest leading-loose">
                             LOC_REF: 40.7128° N <br /> STATUS: SCANNING...
                         </div>
                         <span className="text-white/40 text-xs tracking-[0.6em] uppercase mb-8 block font-medium">01. Autonomous Discovery</span>
