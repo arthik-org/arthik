@@ -7,7 +7,7 @@ anyio==4.14.2
 asn1crypto==1.5.1
 attrs==25.4.0
 bcrypt==3.2.2
-certifi==2026.2.25
+certifi==2026.11.20
 cffi==2.0.0
 chardet==5.2.0
 charset-normalizer==3.4.4
@@ -41,12 +41,12 @@ multidict==6.9.1
 mypy-extensions==1.1.0
 numpy==2.4.2
 openai==2.54.0
-orjson==3.11.7
+orjson==3.13.0
 ormsgpack==1.12.2
 packaging==26.0
 passlib==1.7.4
 pg8000==1.31.5
-pillow==12.3.0
+pillow==13.0.0
 propcache==0.4.1
 psycopg==3.3.3
 psycopg-binary==3.3.3
