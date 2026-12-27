@@ -14,6 +14,8 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import END, StateGraph
 from langgraph.graph.message import add_messages
 
+from database import libpq_url
+
 # Load environment variables
 load_dotenv(override=True)
 baseten_api_key = os.getenv("BASETEN_API_KEY")
@@ -279,16 +281,10 @@ def serialise_ai_message_chunk(chunk):
     
 
 
-# We need the raw URL without the "+pg8000" dialect for psycopg
+# psycopg takes a plain libpq URL, with the same TLS rules as the ORM
 DB_URI = os.getenv("DATABASE_URL")
-if DB_URI and DB_URI.startswith("postgres://"):
-    DB_URI = DB_URI.replace("postgres://", "postgresql://", 1)
-if DB_URI and "+pg8000" in DB_URI:
-    DB_URI = DB_URI.replace("+pg8000", "")
-    
-# Neon/Serverless Postgres requires SSL enabled
-if DB_URI and "?" not in DB_URI:
-    DB_URI += "?sslmode=require"
+if DB_URI:
+    DB_URI = libpq_url(DB_URI)
 
 
 async def generate_chat_responses(message: str, user_data: dict, checkpoint_id: str):

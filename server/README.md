@@ -57,6 +57,9 @@ make start                             # uvicorn on :8000, docs at /docs
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Postgres URL. Falls back to in-memory SQLite if unset (not usable for the agent). |
+| `DATABASE_SSL_CA` | CA bundle for a database whose certificate is not in the system store. |
+| `DATABASE_SSL_VERIFY` | `false` turns certificate checking off. Verified by default. |
+| `BOOKING_HOLD_MINUTES` | How long an unpaid booking holds its slot (default 30). |
 | `SECRET_KEY` | JWT signing key. **Required**; the app refuses to start without it. |
 | `INTERNAL_API_KEY` | Shared secret for `/booking/*` and the agent's booking tool. Endpoints reject all requests if unset. |
 | `PAYU_MERCHANT_KEY`, `PAYU_MERCHANT_SALT` | PayU credentials used to sign requests and verify responses. |
@@ -88,7 +91,7 @@ Tests run against in-memory SQLite with dummy credentials. PayU, Google OAuth, R
 
 ## Known limitations
 
-- `GET /booking/{id}` returns a placeholder confirmed booking for ids that do not exist, because demo-hotel bookings are never stored.
+- A payment that arrives after its hold expired, for a slot someone else has taken, is logged as `REFUND NEEDED`; refunds are manual.
 - Demo hotels are returned when the database has no matching rows.
 
 ## License

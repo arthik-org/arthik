@@ -1,4 +1,5 @@
 import datetime
+import os
 import uuid
 
 from sqlalchemy import JSON, Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, String, Text, text
@@ -70,6 +71,12 @@ class Booking(Base):
     service = relationship("Service", back_populates="bookings")
 
 INACTIVE_STATUSES = ('CANCELLED', 'FAILED')
+
+
+def booking_hold_cutoff() -> datetime.datetime:
+    """Unpaid bookings created before this no longer hold their slot."""
+    minutes = int(os.getenv("BOOKING_HOLD_MINUTES", "30"))
+    return datetime.datetime.utcnow() - datetime.timedelta(minutes=minutes)
 
 # At most one live booking per service and time, enforced by the database.
 _ACTIVE = text("status NOT IN ('CANCELLED', 'FAILED')")

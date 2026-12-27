@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from internal_auth import verify_internal_key
-from models import INACTIVE_STATUSES, Booking, Service, Users
+from models import INACTIVE_STATUSES, Booking, Service, Users, booking_hold_cutoff
 from payu import payu_credentials
 
 router = APIRouter(prefix="/booking", tags=["booking"])
@@ -33,6 +33,14 @@ def create_booking(
     
     if booking_in.booking_datetime.replace(tzinfo=None) < datetime.now() - timedelta(days=1):
         raise HTTPException(status_code=400, detail="Booking date is in the past")
+
+    # Release this slot if whoever held it never paid.
+    db.query(Booking).filter(
+        Booking.service_id == booking_in.service_id,
+        Booking.booking_datetime == booking_in.booking_datetime,
+        Booking.status == "PENDING",
+        Booking.created_at < booking_hold_cutoff(),
+    ).update({"status": "FAILED"})
 
     existing = db.query(Booking).filter(
         Booking.service_id == booking_in.service_id,

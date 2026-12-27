@@ -1,6 +1,8 @@
 import os
 import ssl
+from urllib.parse import parse_qsl, urlencode
 
+import certifi
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
@@ -9,6 +11,38 @@ try:
     load_dotenv()
 except ImportError:
     pass
+
+def _ssl_disabled(url: str) -> bool:
+    return "sslmode=disable" in url
+
+
+def _verification_disabled() -> bool:
+    return os.getenv("DATABASE_SSL_VERIFY", "true").lower() == "false"
+
+
+def build_ssl_context(url: str) -> ssl.SSLContext | None:
+    """Verify the server certificate unless the deployment explicitly opts out."""
+    if _ssl_disabled(url):
+        return None
+    context = ssl.create_default_context(cafile=os.getenv("DATABASE_SSL_CA") or None)
+    if _verification_disabled():
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+def libpq_url(url: str) -> str:
+    """The same TLS rules for libpq clients (the chat checkpointer)."""
+    base, _, query = url.replace("postgresql+pg8000://", "postgresql://", 1).partition("?")
+    params = dict(parse_qsl(query))
+    if params.get("sslmode") != "disable":
+        if _verification_disabled():
+            params["sslmode"] = "require"
+        else:
+            params["sslmode"] = "verify-full"
+            params["sslrootcert"] = os.getenv("DATABASE_SSL_CA") or certifi.where()
+    return f"{base}?{urlencode(params)}"
+
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
@@ -32,11 +66,9 @@ if DATABASE_URL.startswith("postgres://") or DATABASE_URL.startswith("postgresql
     if "?" in DATABASE_URL:
         DATABASE_URL = DATABASE_URL.split("?")[0]
     
-    # Enable SSL for Neon using pg8000 compatible ssl_context
-    ssl_context = ssl.create_default_context()
-    ssl_context.check_hostname = False
-    ssl_context.verify_mode = ssl.CERT_NONE
-    connect_args["ssl_context"] = ssl_context
+    ssl_context = build_ssl_context(os.getenv("DATABASE_URL", ""))
+    if ssl_context:
+        connect_args["ssl_context"] = ssl_context
 
 try:
     engine = create_engine(DATABASE_URL, connect_args=connect_args)

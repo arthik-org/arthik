@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from internal_auth import verify_internal_key
-from models import Booking
+from models import INACTIVE_STATUSES, Booking, booking_hold_cutoff
 from payu import payu_credentials
 from pdfs.invoice import generate_invoice_pdf
 
@@ -37,6 +37,8 @@ def initiate_payment(
         raise HTTPException(status_code=404, detail="Booking not found")
     if booking.status != "PENDING" or not booking.payment_id:
         raise HTTPException(status_code=409, detail="Booking is not awaiting payment")
+    if booking.created_at and booking.created_at < booking_hold_cutoff():
+        raise HTTPException(status_code=409, detail="This booking expired; please book again")
 
     txnid = booking.payment_id
     amount_str = f"{booking.amount:.2f}"
@@ -138,6 +140,14 @@ async def payu_success_callback(request: Request, db: Session = Depends(get_db))
             if not _amount_matches(form_dict.get("amount"), booking.amount):
                 logger.warning("Amount mismatch for booking %s", booking_id)
                 return RedirectResponse(_frontend_url("failure", txnid=txnid, error="amount_mismatch"), status_code=303)
+            if booking.status == "FAILED" and db.query(Booking).filter(
+                Booking.id != booking.id,
+                Booking.service_id == booking.service_id,
+                Booking.booking_datetime == booking.booking_datetime,
+                Booking.status.notin_(INACTIVE_STATUSES),
+            ).first():
+                logger.error("REFUND NEEDED: %s paid for expired booking %s; slot taken", txnid, booking_id)
+                return RedirectResponse(_frontend_url("failure", txnid=txnid, error="booking_expired"), status_code=303)
             booking.status = "CONFIRMED"
             try:
                 pdf_path = os.path.join(os.getenv("PDF_TEMP_PATH", "/tmp"), f"invoice_{booking.id}.pdf")
