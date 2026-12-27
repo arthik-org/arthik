@@ -34,7 +34,7 @@ async function seed() {
       const firstName = faker.person.firstName();
       const lastName = faker.person.lastName();
       const email = faker.internet.email({ firstName, lastName });
-      const username = faker.internet.userName({ firstName, lastName });
+      const username = faker.internet.username({ firstName, lastName });
       const role =
         i === 0 ? "admin" : roles[Math.floor(Math.random() * roles.length)];
       const lang = languages[Math.floor(Math.random() * languages.length)];
