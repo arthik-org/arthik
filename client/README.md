@@ -35,7 +35,6 @@ Client-arthik is designed for speed, clarity, and architectural elegance. It ser
 ## Ecosystem Links
 
 - **Central Engine**: [Arthik-org/server-arthik](https://github.com/Arthik-org/server-arthik)
-- **Live Platform**: [arthik-omega.vercel.app](https://arthik-omega.vercel.app/)
 
 ---
 *The Arthik Engineering Team*

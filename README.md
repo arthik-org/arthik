@@ -1,10 +1,10 @@
 # Arthik
 
+*(Built for a hackathon and not maintained well enough.)*
+
 Arthik is a hotel concierge. Ask for a room in plain language, and it searches, ranks and prepares a booking that you confirm by paying.
 
-Live client: [https://arthik-lilac.vercel.app](https://arthik-lilac.vercel.app)
-
-The deployed site serves the static React client from `client/`. To use sign-in, bookings, and payments, run the FastAPI server below and set `VITE_BACKEND_URL` to its origin. The root `vercel.json` builds `client/` when the repository is imported into Vercel.
+To use sign-in, bookings, and payments, run the FastAPI server below and set `VITE_BACKEND_URL` to its origin. The root `vercel.json` builds `client/` when the repository is imported into Vercel.
 
 ## Status
 
