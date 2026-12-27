@@ -8,7 +8,7 @@ The deployed site serves the static React client from `client/`. To use sign-in,
 
 ## Status
 
-A prototype. Hotels come from your own database (`server/seed.ts` or `seed_db.py` for sample rows); there is no live hotel inventory, and payments go to PayU's test gateway. An unpaid booking keeps holding its time slot until it is marked failed or cancelled.
+A prototype. Hotels come from your own database (`server/seed.ts` or `seed_db.py` for sample rows); there is no live hotel inventory, and payments go to PayU's test gateway. An unpaid booking holds its time slot for 30 minutes (`BOOKING_HOLD_MINUTES`); after that, the next request for the same slot releases it. The server verifies the database's TLS certificate: set `DATABASE_SSL_CA` if yours is signed by a private authority.
 
 `seed_db.py` drops every table before seeding. Point it only at a disposable database.
 
