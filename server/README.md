@@ -5,8 +5,6 @@
 
 Arthik is a FastAPI backend for a hotel concierge. It covers user accounts (password and Google sign-in), ranked hotel search, bookings with double-booking protection, PayU payments with invoice PDFs, and a LangGraph chat agent that can search the web and start a booking on a user's behalf.
 
-Live: https://arthik-omega.vercel.app
-
 ## Architecture
 
 ```mermaid
