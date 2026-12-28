@@ -1,7 +1,5 @@
 # Arthik
 
-*(Built for a hackathon and not maintained well enough.)*
-
 Arthik is a hotel concierge. Ask for a room in plain language, and it searches, ranks and prepares a booking that you confirm by paying.
 
 To use sign-in, bookings, and payments, run the FastAPI server below and set `VITE_BACKEND_URL` to its origin. The root `vercel.json` builds `client/` when the repository is imported into Vercel.
@@ -15,13 +13,25 @@ A prototype. Hotels come from your own database (`server/seed.ts` or `seed_db.py
 ## Run
 
 ```bash
-cd server && pip install -r requirements.txt && uvicorn main:app --reload
-cd client && npm install && npm run dev
+cd server && python -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt && uvicorn main:app --reload
+cd client && npm ci && npm run dev
 ```
 
 The server needs `SECRET_KEY` and `INTERNAL_API_KEY`. Agent search and PayU payments need their own keys. Use local values only.
 
 API notes: [server/API.md](server/API.md).
+
+## Test
+
+```bash
+cd server && pip install pytest ruff && ruff check . && PYTHONPATH=. pytest tests/ -q
+cd client && npm ci && npm run build
+```
+
+The test environment variables CI uses are listed in [.github/workflows/server-ci.yml](.github/workflows/server-ci.yml); some tests expect those exact values. `npm run lint` currently reports existing errors that are not yet fixed.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). The server code is MIT licensed ([server/LICENSE](server/LICENSE)).
 
 ## Layout
 
