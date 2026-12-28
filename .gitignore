@@ -1,0 +1,9 @@
+# Environment files and local artifacts (sub-projects have their own rules)
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+__pycache__/
+.venv/
+.DS_Store
